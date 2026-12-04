@@ -958,7 +958,10 @@ void ROOT::RFieldBase::AutoAdjustColumnTypes(const ROOT::RNTupleWriteOptions &op
 {
    // Sampled upfront: the block below sets representatives, which would clear the "default" state.
    const bool hadDefaultRepresentative = HasDefaultColumnRepresentative();
-   if ((options.GetCompression() == 0) && hadDefaultRepresentative) {
+   // OpenZL finds the structure of a column itself, from the values at their full width: byte splitting hides it.
+   const bool isOpenZL = ROOT::RCompressionSetting::AlgorithmFromCompressionSettings(options.GetCompression()) ==
+                         ROOT::RCompressionSetting::EAlgorithm::kOpenZL;
+   if (((options.GetCompression() == 0) || isOpenZL) && hadDefaultRepresentative) {
       ColumnRepresentation_t rep = GetColumnRepresentations().GetSerializationDefault();
       for (auto &colType : rep) {
          switch (colType) {

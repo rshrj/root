@@ -378,7 +378,7 @@ FlagArg(int argc, char **argv, int &argIdxInOut, const char *flagStr, std::optio
 
 static bool ValidCompressionSettings(int compSettings)
 {
-   // Must be a number between 0 and 509 (with a 0 in the middle)
+   // Must be a number between 0 and 100 * (last algorithm) + 9 (with a 0 in the middle)
    if (compSettings == 0)
       return true;
    // We also accept [1-9] as aliases of [101-109], but it's discouraged.
@@ -388,7 +388,8 @@ static bool ValidCompressionSettings(int compSettings)
                 " This behavior is deprecated, please use the full compression settings.\n";
       return true;
    }
-   return (compSettings >= 100 && compSettings <= 509) && ((compSettings / 10) % 10 == 0);
+   return (compSettings >= 100 && compSettings < 100 * ROOT::RCompressionSetting::EAlgorithm::kUndefined) &&
+          ((compSettings / 10) % 10 == 0);
 }
 
 // The -f flag has a somewhat complicated logic.

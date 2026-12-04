@@ -1196,6 +1196,34 @@ ROOT::Internal::RPageSink::RPageSink(std::string_view name, const ROOT::RNTupleW
 
 ROOT::Internal::RPageSink::~RPageSink() {}
 
+int ROOT::Internal::GetCompressionElementWidth(const RColumnElementBase &element)
+{
+   static const bool isLittleEndian = [] {
+      const std::uint16_t one = 1;
+      return *reinterpret_cast<const unsigned char *>(&one) == 1;
+   }();
+   if (!isLittleEndian)
+      return 0;
+   switch (element.GetIdentifier().fOnDiskType) {
+   case ROOT::ENTupleColumnType::kIndex64:
+   case ROOT::ENTupleColumnType::kIndex32:
+   case ROOT::ENTupleColumnType::kByte:
+   case ROOT::ENTupleColumnType::kChar:
+   case ROOT::ENTupleColumnType::kReal64:
+   case ROOT::ENTupleColumnType::kReal32:
+   case ROOT::ENTupleColumnType::kReal16:
+   case ROOT::ENTupleColumnType::kInt64:
+   case ROOT::ENTupleColumnType::kUInt64:
+   case ROOT::ENTupleColumnType::kInt32:
+   case ROOT::ENTupleColumnType::kUInt32:
+   case ROOT::ENTupleColumnType::kInt16:
+   case ROOT::ENTupleColumnType::kUInt16:
+   case ROOT::ENTupleColumnType::kInt8:
+   case ROOT::ENTupleColumnType::kUInt8: return static_cast<int>(element.GetBitsOnStorage() / 8);
+   default: return 0;
+   }
+}
+
 ROOT::Internal::RSealedPage ROOT::Internal::RPageSink::SealPage(const RSealPageConfig &config)
 {
    assert(config.fPage);
@@ -1217,8 +1245,8 @@ ROOT::Internal::RSealedPage ROOT::Internal::RPageSink::SealPage(const RSealPageC
 
    if ((config.fCompressionSettings != 0) || !config.fElement->IsMappable() || !config.fAllowAlias ||
        config.fWriteChecksum) {
-      nBytesZipped =
-         ROOT::Internal::RNTupleCompressor::Zip(pageBuf, nBytesPacked, config.fCompressionSettings, config.fBuffer);
+      nBytesZipped = ROOT::Internal::RNTupleCompressor::Zip(pageBuf, nBytesPacked, config.fCompressionSettings,
+                                                            config.fBuffer, GetCompressionElementWidth(*config.fElement));
       if (!isAdoptedBuffer)
          delete[] pageBuf;
       pageBuf = reinterpret_cast<unsigned char *>(config.fBuffer);

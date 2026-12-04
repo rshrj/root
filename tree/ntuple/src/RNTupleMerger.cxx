@@ -309,7 +309,8 @@ struct RChangeCompressionFunc {
       if (fCompressionSettings != 0) {
          assert(fBuffer != unzipBuf);
          assert(fBufSize >= bytesPacked + checksumSize);
-         nBytesZipped = ROOT::Internal::RNTupleCompressor::Zip(unzipBuf, bytesPacked, fCompressionSettings, fBuffer);
+         nBytesZipped = ROOT::Internal::RNTupleCompressor::Zip(unzipBuf, bytesPacked, fCompressionSettings, fBuffer,
+                                                               ROOT::Internal::GetCompressionElementWidth(fSrcColElement));
       } else {
          nBytesZipped = bytesPacked;
       }

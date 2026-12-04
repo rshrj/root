@@ -94,6 +94,10 @@ void R__unzipZSTD(int *srcsize, const unsigned char *src, int *tgtsize, unsigned
 #endif
 
 
+#ifdef R__HAS_OPENZL
+#include "ZipOpenZL.h"
+#endif
+
 #include "zlib.h"
 
 #include <cstdio>
@@ -154,6 +158,13 @@ unsigned long R__crc32(unsigned long crc, const unsigned char* buf, unsigned int
 void R__zipMultipleAlgorithm(int cxlevel, int *srcsize, const char *src, int *tgtsize, char *tgt, int *irep,
                              ROOT::RCompressionSetting::EAlgorithm::EValues compressionAlgorithm)
 {
+   R__zipMultipleAlgorithmTyped(cxlevel, srcsize, src, tgtsize, tgt, irep, compressionAlgorithm, 0);
+}
+
+void R__zipMultipleAlgorithmTyped(int cxlevel, int *srcsize, const char *src, int *tgtsize, char *tgt, int *irep,
+                                  ROOT::RCompressionSetting::EAlgorithm::EValues compressionAlgorithm,
+                                  int elementWidth)
+{
   *irep = 0;
 
   // Performance optimization: avoid compressing tiny source buffers.
@@ -180,6 +191,18 @@ void R__zipMultipleAlgorithm(int cxlevel, int *srcsize, const char *src, int *tg
      R__zipLZ4(cxlevel, srcsize, src, tgtsize, tgt, irep);
   } else if (compressionAlgorithm == ROOT::RCompressionSetting::EAlgorithm::kZSTD) {
      R__zipZSTD(cxlevel, srcsize, src, tgtsize, tgt, irep);
+  } else if (compressionAlgorithm == ROOT::RCompressionSetting::EAlgorithm::kOpenZL) {
+#ifdef R__HAS_OPENZL
+     R__zipOpenZL(cxlevel, srcsize, src, tgtsize, tgt, irep, elementWidth);
+#else
+     (void)elementWidth;
+     static bool warned = false;
+     if (!warned) {
+        fprintf(stderr, "R__zip: ROOT was built without OpenZL (-Dopenzl=ON); writing ZSTD instead\n");
+        warned = true;
+     }
+     R__zipZSTD(cxlevel, srcsize, src, tgtsize, tgt, irep);
+#endif
   } else if (compressionAlgorithm == ROOT::RCompressionSetting::EAlgorithm::kOldCompressionAlgo || compressionAlgorithm == ROOT::RCompressionSetting::EAlgorithm::kUseGlobal) {
      R__zipOld(cxlevel, srcsize, src, tgtsize, tgt, irep);
   } else {
@@ -353,10 +376,15 @@ static int is_valid_header_zstd(const unsigned char *src)
    return src[0] == 'Z' && src[1] == 'S' && src[2] == '\1';
 }
 
+static int is_valid_header_openzl(const unsigned char *src)
+{
+   return src[0] == 'O' && src[1] == 'Z';
+}
+
 static int is_valid_header(const unsigned char *src)
 {
    return is_valid_header_zlib(src) || is_valid_header_old(src) || is_valid_header_lzma(src) ||
-          is_valid_header_lz4(src) || is_valid_header_zstd(src);
+          is_valid_header_lz4(src) || is_valid_header_zstd(src) || is_valid_header_openzl(src);
 }
 
 ROOT::RCompressionSetting::EAlgorithm::EValues R__getCompressionAlgorithm(const unsigned char *buf, size_t bufsize)
@@ -374,6 +402,8 @@ ROOT::RCompressionSetting::EAlgorithm::EValues R__getCompressionAlgorithm(const 
       return ROOT::RCompressionSetting::EAlgorithm::kLZMA;
    if (is_valid_header_old(const_cast<unsigned char *>(buf)))
       return ROOT::RCompressionSetting::EAlgorithm::kOldCompressionAlgo;
+   if (is_valid_header_openzl(const_cast<unsigned char *>(buf)))
+      return ROOT::RCompressionSetting::EAlgorithm::kOpenZL;
 
    return ROOT::RCompressionSetting::EAlgorithm::kUndefined;
 }
@@ -469,6 +499,13 @@ void R__unzip(int *srcsize, const uch *src, int *tgtsize, uch *tgt, int *irep)
       return;
    } else if (is_valid_header_zstd(src)) {
       R__unzipZSTD(srcsize, src, tgtsize, tgt, irep);
+      return;
+   } else if (is_valid_header_openzl(src)) {
+#ifdef R__HAS_OPENZL
+      R__unzipOpenZL(srcsize, src, tgtsize, tgt, irep);
+#else
+      fprintf(stderr, "R__unzip: this buffer is compressed with OpenZL, but ROOT was built without it (-Dopenzl=ON)\n");
+#endif
       return;
    }
 

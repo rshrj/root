@@ -56,6 +56,11 @@ class RColumn;
 class RWriteColumn;
 struct RNTupleModelChangeset;
 
+/// The width in bytes (1, 2, 4 or 8) of the values on a packed page of this column, for the compression
+/// algorithms that use it (OpenZL). 0 when the page bytes are not plain little-endian numbers: byte-split,
+/// bit-packed and truncated or quantized columns, and on big-endian hosts.
+int GetCompressionElementWidth(const RColumnElementBase &element);
+
 // clang-format off
 /**
 \class ROOT::Internal::RWritePageMemoryManager

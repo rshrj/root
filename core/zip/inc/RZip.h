@@ -33,6 +33,12 @@ extern "C" unsigned long R__memcompress(char *tgt, unsigned long tgtsize, const 
 extern "C" void R__zipMultipleAlgorithm(int cxlevel, int *srcsize, const char *src, int *tgtsize, char *tgt, int *irep,
                                         ROOT::RCompressionSetting::EAlgorithm::EValues algorithm);
 
+/// Like R__zipMultipleAlgorithm, with the width in bytes of the values in src (1, 2, 4 or 8; 0 if unknown).
+/// Only OpenZL uses it; the other algorithms ignore it.
+extern "C" void R__zipMultipleAlgorithmTyped(int cxlevel, int *srcsize, const char *src, int *tgtsize, char *tgt,
+                                             int *irep, ROOT::RCompressionSetting::EAlgorithm::EValues algorithm,
+                                             int elementWidth);
+
 extern "C" ROOT::RCompressionSetting::EAlgorithm::EValues
 R__getCompressionAlgorithm(const unsigned char *buf, size_t bufsize);
 

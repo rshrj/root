@@ -37,6 +37,7 @@
 #@hasclad@ R__HAS_CLAD    /**/
 #@hascocoa@ R__HAS_COCOA    /**/
 #@hasvdt@ R__HAS_VDT    /**/
+#@hasopenzl@ R__HAS_OPENZL    /**/
 #@hasstdexperimentalsimd@ R__HAS_STD_EXPERIMENTAL_SIMD    /**/
 #@experimentalsimdpinavxabi@ R__EXPERIMENTAL_SIMD_PIN_AVX_ABI    /**/
 #@usecxxmodules@ R__USE_CXXMODULES   /**/
