@@ -281,6 +281,41 @@ TEST(RZip, CorruptHeaderMessage)
    EXPECT_EQ(0, msg.Uncompress());
 }
 
+// Buffers larger than kMAXZIPBUF are cut into blocks of a multiple of 8 bytes, never more than kMAXZIPBUF, with a
+// last block that is not much smaller than the others.
+TEST(RZip, ZipBlocks)
+{
+   using ROOT::Internal::GetZipBlocks;
+   EXPECT_EQ(1, GetZipBlocks(1).fNBlocks);
+   EXPECT_EQ(kMAXZIPBUF, GetZipBlocks(kMAXZIPBUF).fBlockSize);
+   for (int nbytes : {kMAXZIPBUF + 1, kMAXZIPBUF + 7, 2 * kMAXZIPBUF - 2, 31992478, 2 * kMAXZIPBUF + 1, 100000001}) {
+      const auto blocks = GetZipBlocks(nbytes);
+      EXPECT_EQ(0, blocks.fBlockSize % 8) << nbytes;
+      EXPECT_LE(blocks.fBlockSize, kMAXZIPBUF) << nbytes;
+      const int last = nbytes - (blocks.fNBlocks - 1) * blocks.fBlockSize;
+      EXPECT_GE(last, blocks.fBlockSize - 8 * blocks.fNBlocks) << nbytes;
+      EXPECT_LE(last, blocks.fBlockSize) << nbytes;
+   }
+}
+
+// A large RNTuple page is cut into blocks of whole 8-byte values and reads back.
+TEST(RZip, LargePageBlocksOfWholeValues)
+{
+   const int nbytes = 31992478; // two blocks of 15996239 bytes before the blocks were aligned
+   std::string page(nbytes, 0);
+   for (int i = 0; i < nbytes; ++i)
+      page[i] = static_cast<char>((i / 2) % 251);
+   std::string zipped(nbytes, 0);
+   const auto zippedSize = ROOT::Internal::RNTupleCompressor::Zip(page.data(), nbytes, 505, zipped.data());
+   ASSERT_LT(zippedSize, static_cast<std::size_t>(nbytes));
+   int srcsize = 0, tgtsize = 0;
+   ASSERT_EQ(0, R__unzip_header(&srcsize, reinterpret_cast<const unsigned char *>(zipped.data()), &tgtsize));
+   EXPECT_EQ(0, tgtsize % 8); // inflated size of the first block
+   std::string unzipped(nbytes, 0);
+   ROOT::Internal::RNTupleDecompressor::Unzip(zipped.data(), zippedSize, nbytes, unzipped.data());
+   EXPECT_EQ(page, unzipped);
+}
+
 // Buffers one byte larger than the largest compression block (kMAXZIPBUF) are compressed in two blocks of about the
 // same size. With a full block followed by the remainder, the 1-byte trailing block could not be compressed and the
 // entire buffer was stored uncompressed.
