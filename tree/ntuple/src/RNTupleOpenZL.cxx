@@ -43,6 +43,7 @@ ROOT::Experimental::ROpenZLCompressorSet ROOT::Experimental::ROpenZLCompressorSe
       throw ROOT::RException(R__FAIL("cannot open the OpenZL compressor index " + indexPath));
 
    ROpenZLCompressorSet set;
+   std::unordered_map<std::string, std::string> byFile; // file -> first key that uses it
    std::string line;
    int lineNo = 0;
    while (std::getline(index, line)) {
@@ -62,11 +63,17 @@ ROOT::Experimental::ROpenZLCompressorSet ROOT::Experimental::ROpenZLCompressorSe
       std::string key = line.substr(0, sep);
       key.erase(key.find_last_not_of(" \t") + 1);
 
+      // Several keys may name the same file: it is read and made into a compressor once.
+      if (auto it = byFile.find(file); it != byFile.end()) {
+         set.fEntries[key] = set.fEntries.at(it->second);
+         continue;
+      }
       std::ifstream in(dir + "/" + file, std::ios::binary);
       if (!in)
          throw ROOT::RException(R__FAIL("cannot open OpenZL compressor " + dir + "/" + file));
       std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
       set.Add(key, std::move(bytes));
+      byFile[file] = key;
    }
    return set;
 }

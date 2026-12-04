@@ -41,9 +41,9 @@ R__OPENZL_API void R__OpenZLCompressorFree(void *compressor);
 /// of that width, otherwise as bytes.
 ///
 /// compressor is a compressor from R__OpenZLCompressorCreate, or nullptr for the built-in graphs: OpenZL's
-/// numeric Compression Transformer if the width is known, its generic graph otherwise. A compressor whose graph
-/// takes numbers gets them if the width is known; one that takes bytes gets the bytes. If the compressor cannot
-/// take the input or fails on it, the built-in graph compresses it instead.
+/// numeric Compression Transformer if the width is known, its generic graph otherwise. A compressor gets the input
+/// as numbers if the width is known, and as bytes if not, or if it fails on numbers and its graph declares bytes.
+/// If the compressor cannot take the input or fails on it, the built-in graph compresses it instead.
 R__OPENZL_API void R__zipOpenZL(int cxlevel, int *srcsize, const char *src, int *tgtsize, char *tgt, int *irep,
                                 int elementWidth, const void *compressor);
 R__OPENZL_API void R__unzipOpenZL(int *srcsize, const unsigned char *src, int *tgtsize, unsigned char *tgt, int *irep);

@@ -75,10 +75,9 @@ const ZL_Compressor *NumericCompressor()
    return c.get();
 }
 
-/// A compressor made by R__OpenZLCompressorCreate, with the input types its starting graph accepts.
+/// A compressor made by R__OpenZLCompressorCreate, with the input types its starting graph declares.
 struct RCompressor {
    CompressorPtr fCompressor;
-   bool fTakesNumeric = false;
    bool fTakesSerial = false;
 };
 
@@ -146,13 +145,14 @@ void *R__OpenZLCompressorCreate(const void *serialized, size_t size, char *errBu
       WriteError(errBuf, errBufSize, "the serialized compressor has no starting graph");
       return nullptr;
    }
+   // Trained graphs may declare numbers, fixed-size records (struct) or bytes; OpenZL also passes numbers to a graph
+   // that declares records. Only the declared bytes matter here: see R__zipOpenZL.
    const ZL_Type mask = ZL_Compressor_Graph_getInput0Mask(compressor->fCompressor.get(), start);
-   compressor->fTakesNumeric = (mask & ZL_Type_numeric) != 0;
-   compressor->fTakesSerial = (mask & ZL_Type_serial) != 0;
-   if (!compressor->fTakesNumeric && !compressor->fTakesSerial) {
-      WriteError(errBuf, errBufSize, "the compressor's graph takes neither numbers nor bytes");
+   if (mask == 0) {
+      WriteError(errBuf, errBufSize, "the compressor's starting graph accepts no input");
       return nullptr;
    }
+   compressor->fTakesSerial = (mask & ZL_Type_serial) != 0;
    return compressor.release();
 }
 
@@ -183,9 +183,14 @@ void R__zipOpenZL(int cxlevel, int *srcsize, const char *src, int *tgtsize, char
    // An error is also how a too small target shows up: the caller then stores the block uncompressed.
    size_t deflateSize = 0;
    if (const auto *custom = static_cast<const RCompressor *>(compressor)) {
-      const bool asNumeric = numeric && custom->fTakesNumeric;
-      if (asNumeric || custom->fTakesSerial) {
-         if (auto input = makeInput(asNumeric))
+      // Numbers if the width is known, then bytes if the graph declares bytes (as do those trained by `zli train`
+      // with its numeric profiles)
+      if (numeric) {
+         if (auto input = makeInput(true))
+            deflateSize = Compress(custom->fCompressor.get(), cxlevel, input.get(), dst, capacity);
+      }
+      if (deflateSize == 0 && (custom->fTakesSerial || !numeric)) {
+         if (auto input = makeInput(false))
             deflateSize = Compress(custom->fCompressor.get(), cxlevel, input.get(), dst, capacity);
       }
    }

@@ -192,6 +192,10 @@ TEST(RNTupleOpenZL, CompressorSetFromDirectory)
    }
    auto set = ROOT::Experimental::ROpenZLCompressorSet::FromDirectory(dir.string());
    EXPECT_EQ((std::vector<std::string>{"energy", "type:Index64"}), set.GetKeys());
+   // Keys that name the same file share one compressor
+   EXPECT_EQ(set.Find("energy", 0, ROOT::ENTupleColumnType::kReal32),
+             set.Find("x", 0, ROOT::ENTupleColumnType::kIndex64));
+   EXPECT_EQ(*set.GetSerialized("energy"), *set.GetSerialized("type:Index64"));
 
    std::ofstream(dir / ROOT::Experimental::ROpenZLCompressorSet::kIndexFileName) << "energy missing.zlc\n";
    EXPECT_THROW(ROOT::Experimental::ROpenZLCompressorSet::FromDirectory(dir.string()), ROOT::RException);
