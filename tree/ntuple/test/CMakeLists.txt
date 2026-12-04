@@ -81,7 +81,11 @@ endif()
 ROOT_ADD_GTEST(ntuple_view ntuple_view.cxx LIBRARIES ROOTNTuple CustomStruct)
 ROOT_ADD_GTEST(ntuple_zip ntuple_zip.cxx LIBRARIES ROOTNTuple)
 if(openzl)
-  ROOT_ADD_GTEST(ntuple_openzl ntuple_openzl.cxx LIBRARIES ROOTNTuple)
+  # The test makes OpenZL compressors itself, with the OpenZL library ROOT is built with (see core/openzl).
+  find_package(zstd CONFIG REQUIRED)
+  find_package(lz4 CONFIG REQUIRED)
+  find_package(openzl CONFIG REQUIRED)
+  ROOT_ADD_GTEST(ntuple_openzl ntuple_openzl.cxx LIBRARIES ROOTNTuple OpenZL::openzl)
 endif()
 
 ROOT_ADD_GTEST(rfield_basics rfield_basics.cxx LIBRARIES ROOTNTuple CustomStruct)

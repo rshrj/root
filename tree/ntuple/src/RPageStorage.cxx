@@ -18,6 +18,7 @@
 #include <ROOT/RNTupleDescriptor.hxx>
 #include <ROOT/RNTupleMetrics.hxx>
 #include <ROOT/RNTupleModel.hxx>
+#include <ROOT/RNTupleOpenZL.hxx>
 #include <ROOT/RNTupleSerialize.hxx>
 #include <ROOT/RNTupleUtils.hxx>
 #include <ROOT/RNTupleZip.hxx>
@@ -1245,8 +1246,9 @@ ROOT::Internal::RSealedPage ROOT::Internal::RPageSink::SealPage(const RSealPageC
 
    if ((config.fCompressionSettings != 0) || !config.fElement->IsMappable() || !config.fAllowAlias ||
        config.fWriteChecksum) {
-      nBytesZipped = ROOT::Internal::RNTupleCompressor::Zip(pageBuf, nBytesPacked, config.fCompressionSettings,
-                                                            config.fBuffer, GetCompressionElementWidth(*config.fElement));
+      nBytesZipped =
+         ROOT::Internal::RNTupleCompressor::Zip(pageBuf, nBytesPacked, config.fCompressionSettings, config.fBuffer,
+                                                GetCompressionElementWidth(*config.fElement), config.fOpenZLCompressor);
       if (!isAdoptedBuffer)
          delete[] pageBuf;
       pageBuf = reinterpret_cast<unsigned char *>(config.fBuffer);
@@ -1262,7 +1264,8 @@ ROOT::Internal::RSealedPage ROOT::Internal::RPageSink::SealPage(const RSealPageC
 }
 
 ROOT::Internal::RSealedPage
-ROOT::Internal::RPageSink::SealPage(const ROOT::Internal::RPage &page, const RColumnElementBase &element)
+ROOT::Internal::RPageSink::SealPage(const ROOT::Internal::RPage &page, const RColumnElementBase &element,
+                                    const void *openzlCompressor)
 {
    const auto nBytes = page.GetNBytes() + GetWriteOptions().GetEnablePageChecksums() * RSealedPage::kNBytesPageChecksum;
    if (fSealPageBuffer.size() < nBytes)
@@ -1275,8 +1278,23 @@ ROOT::Internal::RPageSink::SealPage(const ROOT::Internal::RPage &page, const RCo
    config.fWriteChecksum = GetWriteOptions().GetEnablePageChecksums();
    config.fAllowAlias = true;
    config.fBuffer = fSealPageBuffer.data();
+   config.fOpenZLCompressor = openzlCompressor;
 
    return SealPage(config);
+}
+
+void ROOT::Internal::RPageSink::RegisterOpenZLCompressor(DescriptorId_t physicalColumnId,
+                                                         std::string_view qualifiedFieldName,
+                                                         std::uint32_t columnIndex, ROOT::ENTupleColumnType columnType)
+{
+   const auto &compressors = GetWriteOptions().GetOpenZLCompressors();
+   if (!compressors || ROOT::RCompressionSetting::AlgorithmFromCompressionSettings(
+                          GetWriteOptions().GetCompression()) != ROOT::RCompressionSetting::EAlgorithm::kOpenZL) {
+      return;
+   }
+   if (fOpenZLCompressors.size() <= physicalColumnId)
+      fOpenZLCompressors.resize(physicalColumnId + 1, nullptr);
+   fOpenZLCompressors[physicalColumnId] = compressors->Find(qualifiedFieldName, columnIndex, columnType);
 }
 
 ROOT::Internal::RNTupleLink ROOT::Internal::RPageSink::CommitDataset()
@@ -1355,6 +1373,8 @@ ROOT::DescriptorId_t ROOT::Internal::RPagePersistentSink::AddColumn(ROOT::Descri
    if (column.ForWriting()->GetFirstElementIndex() > 0 && column.GetRepresentationIndex() > 0)
       columnBuilder.SetSuppressedDeferred();
    fDescriptorBuilder.AddColumn(columnBuilder.MoveDescriptor().Unwrap());
+   RegisterOpenZLCompressor(columnId, fDescriptorBuilder.GetDescriptor().GetQualifiedFieldName(fieldId),
+                            column.GetIndex(), column.GetType());
    return columnId;
 }
 
@@ -1515,6 +1535,8 @@ ROOT::Internal::RPagePersistentSink::InitFromDescriptor(const ROOT::RNTupleDescr
       columnRange.SetNElements(0);
       columnRange.SetCompressionSettings(GetWriteOptions().GetCompression());
       fOpenColumnRanges.emplace_back(columnRange);
+      RegisterOpenZLCompressor(i, descriptor.GetQualifiedFieldName(column.GetFieldId()), column.GetIndex(),
+                               column.GetType());
       ROOT::RClusterDescriptor::RPageRange pageRange;
       pageRange.SetPhysicalColumnId(i);
       fOpenPageRanges.emplace_back(std::move(pageRange));
@@ -1683,7 +1705,7 @@ void ROOT::Internal::RPagePersistentSink::CommitPage(DescriptorId_t physicalColu
    RSealedPage sealedPage;
    {
       RNTupleAtomicTimer timer(fCounters->fTimeWallZip, fCounters->fTimeCpuZip);
-      sealedPage = SealPage(page, elem);
+      sealedPage = SealPage(page, elem, GetOpenZLCompressor(physicalColumnId));
    }
    fCounters->fSzZip.Add(page.GetNBytes());
 

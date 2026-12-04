@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <new>
 
 namespace {
 
@@ -74,6 +75,37 @@ const ZL_Compressor *NumericCompressor()
    return c.get();
 }
 
+/// A compressor made by R__OpenZLCompressorCreate, with the input types its starting graph accepts.
+struct RCompressor {
+   CompressorPtr fCompressor;
+   bool fTakesNumeric = false;
+   bool fTakesSerial = false;
+};
+
+struct DeserializerDeleter {
+   void operator()(ZL_CompressorDeserializer *d) const { ZL_CompressorDeserializer_free(d); }
+};
+
+void WriteError(char *errBuf, size_t errBufSize, const char *msg)
+{
+   if (errBuf && errBufSize > 0)
+      std::snprintf(errBuf, errBufSize, "%s", msg);
+}
+
+/// Compresses input with compressor into dst; returns the compressed size, or 0 on any error.
+size_t Compress(const ZL_Compressor *compressor, int cxlevel, const ZL_TypedRef *input, char *dst, size_t capacity)
+{
+   ZL_CCtx *cctx = GetCCtx();
+   ZL_Report r = ZL_CCtx_refCompressor(cctx, compressor);
+   if (!ZL_isError(r))
+      r = ZL_CCtx_setParameter(cctx, ZL_CParam_formatVersion, kFormatVersion);
+   if (!ZL_isError(r))
+      r = ZL_CCtx_setParameter(cctx, ZL_CParam_compressionLevel, cxlevel);
+   if (!ZL_isError(r))
+      r = ZL_CCtx_compressTypedRef(cctx, dst, capacity, input);
+   return ZL_isError(r) ? 0 : ZL_validResult(r);
+}
+
 void WriteHeader(char *tgt, size_t deflateSize, size_t inflateSize)
 {
    tgt[0] = 'O';
@@ -89,39 +121,82 @@ void WriteHeader(char *tgt, size_t deflateSize, size_t inflateSize)
 
 } // anonymous namespace
 
-void R__zipOpenZL(int cxlevel, int *srcsize, const char *src, int *tgtsize, char *tgt, int *irep, int elementWidth)
+void *R__OpenZLCompressorCreate(const void *serialized, size_t size, char *errBuf, size_t errBufSize)
+{
+   WriteError(errBuf, errBufSize, "");
+   auto compressor = std::unique_ptr<RCompressor>(new (std::nothrow) RCompressor);
+   std::unique_ptr<ZL_CompressorDeserializer, DeserializerDeleter> deserializer{ZL_CompressorDeserializer_create()};
+   if (!compressor || !deserializer || !serialized) {
+      WriteError(errBuf, errBufSize, "cannot allocate an OpenZL compressor");
+      return nullptr;
+   }
+   compressor->fCompressor.reset(ZL_Compressor_create());
+   if (!compressor->fCompressor) {
+      WriteError(errBuf, errBufSize, "cannot allocate an OpenZL compressor");
+      return nullptr;
+   }
+   const ZL_Report r = ZL_CompressorDeserializer_deserialize(deserializer.get(), compressor->fCompressor.get(),
+                                                             serialized, size, nullptr, 0);
+   if (ZL_isError(r)) {
+      WriteError(errBuf, errBufSize, ZL_CompressorDeserializer_getErrorContextString(deserializer.get(), r));
+      return nullptr;
+   }
+   ZL_GraphID start;
+   if (!ZL_Compressor_getStartingGraphID(compressor->fCompressor.get(), &start)) {
+      WriteError(errBuf, errBufSize, "the serialized compressor has no starting graph");
+      return nullptr;
+   }
+   const ZL_Type mask = ZL_Compressor_Graph_getInput0Mask(compressor->fCompressor.get(), start);
+   compressor->fTakesNumeric = (mask & ZL_Type_numeric) != 0;
+   compressor->fTakesSerial = (mask & ZL_Type_serial) != 0;
+   if (!compressor->fTakesNumeric && !compressor->fTakesSerial) {
+      WriteError(errBuf, errBufSize, "the compressor's graph takes neither numbers nor bytes");
+      return nullptr;
+   }
+   return compressor.release();
+}
+
+void R__OpenZLCompressorFree(void *compressor)
+{
+   delete static_cast<RCompressor *>(compressor);
+}
+
+void R__zipOpenZL(int cxlevel, int *srcsize, const char *src, int *tgtsize, char *tgt, int *irep, int elementWidth,
+                  const void *compressor)
 {
    *irep = 0;
    if (*tgtsize <= kHeaderSize || *srcsize <= 0)
       return;
    const auto nbytes = static_cast<size_t>(*srcsize);
+   const auto capacity = static_cast<size_t>(*tgtsize - kHeaderSize);
+   char *dst = tgt + kHeaderSize;
 
    const bool numeric = (elementWidth == 1 || elementWidth == 2 || elementWidth == 4 || elementWidth == 8) &&
                         (nbytes % elementWidth == 0);
-   const ZL_Compressor *compressor = numeric ? NumericCompressor() : SerialCompressor();
-   if (!compressor)
-      return;
-
-   ZL_TypedRef *input = numeric ? ZL_TypedRef_createNumeric(src, elementWidth, nbytes / elementWidth)
-                                : ZL_TypedRef_createSerial(src, nbytes);
-   if (!input)
-      return;
-
-   ZL_CCtx *cctx = GetCCtx();
-   ZL_Report r = ZL_CCtx_refCompressor(cctx, compressor);
-   if (!ZL_isError(r))
-      r = ZL_CCtx_setParameter(cctx, ZL_CParam_formatVersion, kFormatVersion);
-   if (!ZL_isError(r))
-      r = ZL_CCtx_setParameter(cctx, ZL_CParam_compressionLevel, cxlevel);
-   if (!ZL_isError(r))
-      r = ZL_CCtx_compressTypedRef(cctx, tgt + kHeaderSize, static_cast<size_t>(*tgtsize - kHeaderSize), input);
-   ZL_TypedRef_free(input);
+   using TypedRefPtr = std::unique_ptr<ZL_TypedRef, decltype(&ZL_TypedRef_free)>;
+   auto makeInput = [&](bool asNumeric) {
+      return TypedRefPtr(asNumeric ? ZL_TypedRef_createNumeric(src, elementWidth, nbytes / elementWidth)
+                                   : ZL_TypedRef_createSerial(src, nbytes),
+                         &ZL_TypedRef_free);
+   };
 
    // An error is also how a too small target shows up: the caller then stores the block uncompressed.
-   if (ZL_isError(r))
-      return;
-   const size_t deflateSize = ZL_validResult(r);
-   if (deflateSize > 0xffffff)
+   size_t deflateSize = 0;
+   if (const auto *custom = static_cast<const RCompressor *>(compressor)) {
+      const bool asNumeric = numeric && custom->fTakesNumeric;
+      if (asNumeric || custom->fTakesSerial) {
+         if (auto input = makeInput(asNumeric))
+            deflateSize = Compress(custom->fCompressor.get(), cxlevel, input.get(), dst, capacity);
+      }
+   }
+   if (deflateSize == 0) {
+      const ZL_Compressor *builtin = numeric ? NumericCompressor() : SerialCompressor();
+      auto input = makeInput(numeric);
+      if (!builtin || !input)
+         return;
+      deflateSize = Compress(builtin, cxlevel, input.get(), dst, capacity);
+   }
+   if (deflateSize == 0 || deflateSize > 0xffffff)
       return;
    WriteHeader(tgt, deflateSize, nbytes);
    *irep = static_cast<int>(deflateSize + kHeaderSize);

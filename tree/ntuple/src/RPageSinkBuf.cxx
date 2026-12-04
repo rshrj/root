@@ -65,8 +65,9 @@ ROOT::Internal::RPageSinkBuf::~RPageSinkBuf()
    WaitForAllTasks();
 }
 
-ROOT::DescriptorId_t ROOT::Internal::RPageSinkBuf::AddColumn(ROOT::DescriptorId_t /*fieldId*/, const RColumn &)
+ROOT::DescriptorId_t ROOT::Internal::RPageSinkBuf::AddColumn(ROOT::DescriptorId_t /*fieldId*/, const RColumn &column)
 {
+   RegisterOpenZLCompressor(fNColumns, fConnectingFieldName, column.GetIndex(), column.GetType());
    return fNColumns++;
 }
 
@@ -77,6 +78,7 @@ void ROOT::Internal::RPageSinkBuf::ConnectFields(const std::vector<ROOT::RFieldB
       // Field Zero would have id 0.
       ++fNFields;
       f.SetOnDiskId(fNFields);
+      fConnectingFieldName = f.GetQualifiedFieldName();
       CallConnectPageSinkOnField(f, *this, firstEntry); // issues in turn calls to `AddColumn()`
    };
    for (auto *f : fields) {
@@ -168,6 +170,7 @@ void ROOT::Internal::RPageSinkBuf::CommitPage(DescriptorId_t physicalColumnId, c
       page.GetNBytes() + GetWriteOptions().GetEnablePageChecksums() * RSealedPage::kNBytesPageChecksum;
    // Do not allocate the buffer yet, in case of IMT we only need it once the task is started.
    auto &sealedPage = fBufferedColumns.at(physicalColumnId).RegisterSealedPage();
+   const void *openzlCompressor = GetOpenZLCompressor(physicalColumnId);
 
    auto allocateBuf = [&zipItem, maxSealedPageBytes]() {
       zipItem.fBuf = MakeUninitArray<unsigned char>(maxSealedPageBytes);
@@ -198,6 +201,7 @@ void ROOT::Internal::RPageSinkBuf::CommitPage(DescriptorId_t physicalColumnId, c
       config.fPage = &page;
       config.fElement = &elem;
       config.fCompressionSettings = GetWriteOptions().GetCompression();
+      config.fOpenZLCompressor = openzlCompressor;
       config.fWriteChecksum = GetWriteOptions().GetEnablePageChecksums();
       config.fAllowAlias = false;
       config.fBuffer = zipItem.fBuf.get();
@@ -224,7 +228,7 @@ void ROOT::Internal::RPageSinkBuf::CommitPage(DescriptorId_t physicalColumnId, c
    fCounters->fParallelZip.SetValue(1);
    // Thread safety: Each thread works on a distinct zipItem which owns its
    // compression buffer.
-   fTaskScheduler->AddTask([this, &zipItem, &sealedPage, &elem, allocateBuf, shrinkSealedPage] {
+   fTaskScheduler->AddTask([this, &zipItem, &sealedPage, &elem, allocateBuf, shrinkSealedPage, openzlCompressor] {
       // The task will consume the uncompressed page. Decrease the atomic counter early so that more work has arrived
       // when we are done.
       fBufferedUncompressed -= zipItem.fPage.GetNBytes();
@@ -234,6 +238,7 @@ void ROOT::Internal::RPageSinkBuf::CommitPage(DescriptorId_t physicalColumnId, c
       config.fPage = &zipItem.fPage;
       config.fElement = &elem;
       config.fCompressionSettings = GetWriteOptions().GetCompression();
+      config.fOpenZLCompressor = openzlCompressor;
       config.fWriteChecksum = GetWriteOptions().GetEnablePageChecksums();
       // Make sure the page buffer is not aliased so that we can free the uncompressed page.
       config.fAllowAlias = false;

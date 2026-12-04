@@ -45,8 +45,10 @@ public:
 
    /// Returns the size of the compressed data, written into the provided output buffer.
    /// elementWidth is the width in bytes of the values in `from` (1, 2, 4 or 8), or 0 if unknown; only OpenZL
-   /// uses it (see GetCompressionElementWidth()).
-   static std::size_t Zip(const void *from, std::size_t nbytes, int compression, void *to, int elementWidth = 0)
+   /// uses it (see GetCompressionElementWidth()). openzlCompressor is a compressor of an
+   /// ROOT::Experimental::ROpenZLCompressorSet, or nullptr for OpenZL's built-in graphs.
+   static std::size_t Zip(const void *from, std::size_t nbytes, int compression, void *to, int elementWidth = 0,
+                          const void *openzlCompressor = nullptr)
    {
       R__ASSERT(from != nullptr);
       R__ASSERT(to != nullptr);
@@ -69,7 +71,7 @@ public:
       for (unsigned int i = 0; i < nZipBlocks; ++i) {
          int szSource = std::min(szBlock, szRemaining);
          R__zipMultipleAlgorithmTyped(cxLevel, &szSource, source, &szTarget, target, &szOutBlock, cxAlgorithm,
-                                      elementWidth);
+                                      elementWidth, openzlCompressor);
          R__ASSERT(szOutBlock >= 0);
          if ((szOutBlock == 0) || (szOutBlock >= szSource)) {
             // Uncompressible block, we have to store the entire input data stream uncompressed

@@ -141,7 +141,15 @@ protected:
    /// compressionSetting is 0 (uncompressed) and the page is mappable and not checksummed, the returned sealed page
    /// will point directly to the input page buffer. Otherwise, the sealed page references fSealPageBuffer.  Thus,
    /// the buffer pointed to by the RSealedPage should never be freed.
-   RSealedPage SealPage(const ROOT::Internal::RPage &page, const ROOT::Internal::RColumnElementBase &element);
+   RSealedPage SealPage(const ROOT::Internal::RPage &page, const ROOT::Internal::RColumnElementBase &element,
+                        const void *openzlCompressor = nullptr);
+
+   /// With OpenZL compression and an ROpenZLCompressorSet in the write options: the compressor of each physical
+   /// column (nullptr: OpenZL's built-in graphs). Sinks that seal pages fill it in AddColumn().
+   std::vector<const void *> fOpenZLCompressors;
+   /// Looks up the OpenZL compressor of a new column in the write options' compressor set.
+   void RegisterOpenZLCompressor(DescriptorId_t physicalColumnId, std::string_view qualifiedFieldName,
+                                 std::uint32_t columnIndex, ROOT::ENTupleColumnType columnType);
 
    virtual void InitImpl(RNTupleModel &model) = 0;
    virtual RNTupleLink CommitDatasetImpl() = 0;
@@ -167,6 +175,9 @@ public:
       const ROOT::Internal::RColumnElementBase *fElement =
          nullptr;                             ///< Corresponds to the page's elements, for size calculation etc.
       std::uint32_t fCompressionSettings = 0; ///< Compression algorithm and level to apply
+      /// With OpenZL compression: the compressor to use (see ROOT::Experimental::ROpenZLCompressorSet), or nullptr
+      /// for OpenZL's built-in graphs
+      const void *fOpenZLCompressor = nullptr;
       /// Adds a 8 byte little-endian xxhash3 checksum to the page payload. The buffer has to be large enough to
       /// to store the additional 8 bytes.
       bool fWriteChecksum = true;
@@ -231,6 +242,13 @@ public:
 
    /// Seal a page using the provided info.
    static RSealedPage SealPage(const RSealPageConfig &config);
+
+   /// The OpenZL compressor for a physical column from the write options' ROpenZLCompressorSet, for
+   /// RSealPageConfig::fOpenZLCompressor; nullptr for OpenZL's built-in graphs (and without OpenZL compression).
+   const void *GetOpenZLCompressor(DescriptorId_t physicalColumnId) const
+   {
+      return physicalColumnId < fOpenZLCompressors.size() ? fOpenZLCompressors[physicalColumnId] : nullptr;
+   }
 
    /// Add a column belonging to a certain field to the descriptor and return its on-disk ID
    virtual DescriptorId_t AddColumn(ROOT::DescriptorId_t fieldId, const ROOT::Internal::RColumn &column) = 0;

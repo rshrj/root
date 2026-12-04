@@ -286,6 +286,8 @@ struct RChangeCompressionFunc {
    std::byte *fBuffer;
    std::size_t fBufSize;
    const ROOT::RNTupleWriteOptions &fWriteOpts;
+   /// OpenZL compressor of the destination column, or nullptr
+   const void *fOpenZLCompressor = nullptr;
 
    void operator()() const
    {
@@ -310,7 +312,8 @@ struct RChangeCompressionFunc {
          assert(fBuffer != unzipBuf);
          assert(fBufSize >= bytesPacked + checksumSize);
          nBytesZipped = ROOT::Internal::RNTupleCompressor::Zip(unzipBuf, bytesPacked, fCompressionSettings, fBuffer,
-                                                               ROOT::Internal::GetCompressionElementWidth(fSrcColElement));
+                                                               ROOT::Internal::GetCompressionElementWidth(fSrcColElement),
+                                                               fOpenZLCompressor);
       } else {
          nBytesZipped = bytesPacked;
       }
@@ -1437,6 +1440,7 @@ ROOT::RResult<void> RNTupleMergeStrategyDefault::GenerateZeroPagesForColumns(siz
             sealConf.fPage = &page;
             sealConf.fBuffer = buffer.get();
             sealConf.fCompressionSettings = fMergeOpts.fCompressionSettings.value();
+            sealConf.fOpenZLCompressor = fDestination.GetOpenZLCompressor(column.fOutputId);
             sealConf.fWriteChecksum = fDestination.GetWriteOptions().GetEnablePageChecksums();
             auto sealedPage = RPageSink::SealPage(sealConf);
 
@@ -1500,7 +1504,10 @@ ROOT::RResult<void> RNTupleMergeStrategyDefault::MergeCommonColumns(ROOT::Intern
       // L2: compression of dest doesn't match the src we must recompress the page.
       // Note that in no case do we need to re-encode the page, as if the encoding differs we simply
       // append a new column representation to the field.
-      const bool needsRecompressing = colRangeCompressionSettings != outCompression;
+      // A destination column with its own OpenZL compressor is always recompressed: the source pages may have been
+      // written with OpenZL's built-in graphs or another compressor, and the settings do not tell.
+      const void *openzlCompressor = fDestination.GetOpenZLCompressor(column.fOutputId);
+      const bool needsRecompressing = colRangeCompressionSettings != outCompression || openzlCompressor;
 
       if (needsRecompressing && fMergeOpts.fExtraVerbose) {
          R__LOG_INFO(NTupleMergeLog()) << "Recompressing column " << column.fColumnName
@@ -1576,7 +1583,8 @@ ROOT::RResult<void> RNTupleMergeStrategyDefault::MergeCommonColumns(ROOT::Intern
                *fPageAlloc,
                buffer.get(),
                bufSize,
-               fDestination.GetWriteOptions()
+               fDestination.GetWriteOptions(),
+               openzlCompressor
             });
             // clang-format on
          }

@@ -61,6 +61,7 @@ set(ROOTNTuple_HEADERS
   ROOT/RNTupleTypes.hxx
   ROOT/RNTupleUtils.hxx
   ROOT/RNTupleView.hxx
+  ROOT/RNTupleOpenZL.hxx
   ROOT/RNTupleWriteOptions.hxx
   ROOT/RNTupleWriteOptionsDaos.hxx
   ROOT/RNTupleWriter.hxx
@@ -110,6 +111,7 @@ SOURCES
   src/RNTupleSerialize.cxx
   src/RNTupleTypes.cxx
   src/RNTupleUtils.cxx
+  src/RNTupleOpenZL.cxx
   src/RNTupleWriteOptions.cxx
   src/RNTupleWriter.cxx
   src/RNTupleView.cxx

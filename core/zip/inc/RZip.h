@@ -11,6 +11,7 @@
 #include "Compression.h"
 
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 
 /**
@@ -33,11 +34,19 @@ extern "C" unsigned long R__memcompress(char *tgt, unsigned long tgtsize, const 
 extern "C" void R__zipMultipleAlgorithm(int cxlevel, int *srcsize, const char *src, int *tgtsize, char *tgt, int *irep,
                                         ROOT::RCompressionSetting::EAlgorithm::EValues algorithm);
 
-/// Like R__zipMultipleAlgorithm, with the width in bytes of the values in src (1, 2, 4 or 8; 0 if unknown).
-/// Only OpenZL uses it; the other algorithms ignore it.
+/// Like R__zipMultipleAlgorithm, with the width in bytes of the values in src (1, 2, 4 or 8; 0 if unknown)
+/// and an OpenZL compressor from R__createOpenZLCompressor (nullptr: OpenZL's built-in graphs).
+/// Only OpenZL uses them; the other algorithms ignore them.
 extern "C" void R__zipMultipleAlgorithmTyped(int cxlevel, int *srcsize, const char *src, int *tgtsize, char *tgt,
                                              int *irep, ROOT::RCompressionSetting::EAlgorithm::EValues algorithm,
-                                             int elementWidth);
+                                             int elementWidth, const void *openzlCompressor = nullptr);
+
+/// Makes an OpenZL compressor from a serialized one (for example a .zlc file written by `zli train`), for
+/// R__zipMultipleAlgorithmTyped. Returns nullptr if the bytes are not a usable compressor, or if ROOT was built
+/// without OpenZL; errBuf (if not null) then holds the reason. Free it with R__freeOpenZLCompressor.
+extern "C" void *R__createOpenZLCompressor(const void *serialized, std::size_t size, char *errBuf,
+                                           std::size_t errBufSize);
+extern "C" void R__freeOpenZLCompressor(void *compressor);
 
 extern "C" ROOT::RCompressionSetting::EAlgorithm::EValues
 R__getCompressionAlgorithm(const unsigned char *buf, size_t bufsize);

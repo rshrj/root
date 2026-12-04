@@ -24,6 +24,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <string>
 #include <tuple>
 
 namespace ROOT {
@@ -111,6 +112,8 @@ class RPageSinkBuf : public RPageSink {
    std::vector<DescriptorId_t> fSuppressedColumns;
    ROOT::DescriptorId_t fNFields = 0;
    ROOT::DescriptorId_t fNColumns = 0;
+   /// Qualified name of the field whose columns ConnectFields() is adding, for RegisterOpenZLCompressor()
+   std::string fConnectingFieldName;
    RNTupleTaskScheduler *fTaskScheduler = nullptr; ///< For parallel page compression
 
    void WaitForAllTasks();

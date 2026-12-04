@@ -21,6 +21,10 @@
 
 namespace ROOT {
 
+namespace Experimental {
+class ROpenZLCompressorSet;
+}
+
 class RNTupleWriteOptions;
 
 namespace Internal {
@@ -222,6 +226,8 @@ protected:
    /// Specifies the max size of a payload storeable into a single TKey. When writing an RNTuple to a ROOT file,
    /// any payload whose size exceeds this will be split into multiple keys.
    std::uint64_t fMaxKeySize = kDefaultMaxKeySize;
+   /// With OpenZL compression: the compressors to use instead of OpenZL's built-in graphs (experimental)
+   std::shared_ptr<const Experimental::ROpenZLCompressorSet> fOpenZLCompressors;
 
 public:
 
@@ -280,6 +286,17 @@ public:
 
    std::uint64_t GetMaxKeySize() const { return fMaxKeySize; }
 
+   /// Experimental: with OpenZL compression (settings 6xx), compress the columns that the set has a compressor for
+   /// with that compressor instead of OpenZL's built-in graphs. See ROOT::Experimental::ROpenZLCompressorSet.
+   const std::shared_ptr<const Experimental::ROpenZLCompressorSet> &GetOpenZLCompressors() const
+   {
+      return fOpenZLCompressors;
+   }
+   void SetOpenZLCompressors(std::shared_ptr<const Experimental::ROpenZLCompressorSet> compressors)
+   {
+      fOpenZLCompressors = std::move(compressors);
+   }
+
    friend bool operator==(const RNTupleWriteOptions &lhs, const RNTupleWriteOptions &rhs)
    {
       return lhs.fCompression == rhs.fCompression && lhs.fApproxZippedClusterSize == rhs.fApproxZippedClusterSize &&
@@ -289,7 +306,8 @@ public:
              lhs.fUseBufferedWrite == rhs.fUseBufferedWrite && lhs.fUseDirectIO == rhs.fUseDirectIO &&
              lhs.fWriteBufferSize == rhs.fWriteBufferSize && lhs.fUseImplicitMT == rhs.fUseImplicitMT &&
              lhs.fEnablePageChecksums == rhs.fEnablePageChecksums &&
-             lhs.fEnableSamePageMerging == rhs.fEnableSamePageMerging && lhs.fMaxKeySize == rhs.fMaxKeySize;
+             lhs.fEnableSamePageMerging == rhs.fEnableSamePageMerging && lhs.fMaxKeySize == rhs.fMaxKeySize &&
+             lhs.fOpenZLCompressors == rhs.fOpenZLCompressors;
    }
 
    friend bool operator!=(const RNTupleWriteOptions &lhs, const RNTupleWriteOptions &rhs) { return !(lhs == rhs); }

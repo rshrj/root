@@ -3,25 +3,31 @@
 
 #include "gtest/gtest.h"
 
+#include "openzl/openzl.h"
+#include "openzl/codecs/zl_field_lz.h"
+
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <random>
+#include <string>
 #include <vector>
 
 namespace {
 
 using ROOT::RCompressionSetting;
 
-/// Compresses with OpenZL at the given element width, checks the block header, decompresses through the generic
-/// R__unzip (which knows nothing about the width) and returns the compressed size.
-int RoundTrip(const std::vector<char> &data, int elementWidth)
+/// Compresses with OpenZL at the given element width (and with the given compressor, nullptr for the built-in
+/// graphs), checks the block header, decompresses through the generic R__unzip (which knows nothing about the width
+/// or the compressor) and returns the compressed size. The target buffer has room for slack bytes more than the input.
+int RoundTrip(const std::vector<char> &data, int elementWidth, const void *compressor = nullptr, int slack = 0)
 {
    int srcSize = data.size();
-   int tgtSize = data.size();
+   int tgtSize = data.size() + slack;
    std::vector<char> zipped(tgtSize);
    int zipSize = 0;
    R__zipMultipleAlgorithmTyped(5, &srcSize, data.data(), &tgtSize, zipped.data(), &zipSize,
-                                RCompressionSetting::EAlgorithm::kOpenZL, elementWidth);
+                                RCompressionSetting::EAlgorithm::kOpenZL, elementWidth, compressor);
    if (zipSize == 0)
       return 0; // does not shrink: the caller stores it uncompressed
    EXPECT_EQ(RCompressionSetting::EAlgorithm::kOpenZL,
@@ -43,6 +49,45 @@ std::vector<char> AsBytes(const std::vector<T> &v)
    std::vector<char> b(v.size() * sizeof(T));
    std::memcpy(b.data(), v.data(), b.size());
    return b;
+}
+
+/// A compressor whose starting graph is `graph`, serialized like a .zlc file.
+std::string SerializedCompressor(ZL_GraphID graph)
+{
+   ZL_Compressor *compressor = ZL_Compressor_create();
+   EXPECT_FALSE(ZL_isError(ZL_Compressor_setParameter(compressor, ZL_CParam_formatVersion, ZL_MAX_FORMAT_VERSION)));
+   EXPECT_FALSE(ZL_isError(ZL_Compressor_selectStartingGraphID(compressor, graph)));
+   ZL_CompressorSerializer *serializer = ZL_CompressorSerializer_create();
+   void *dst = nullptr;
+   size_t dstSize = 0;
+   EXPECT_FALSE(ZL_isError(ZL_CompressorSerializer_serialize(serializer, compressor, &dst, &dstSize)));
+   std::string bytes(static_cast<const char *>(dst), dstSize);
+   ZL_CompressorSerializer_free(serializer);
+   ZL_Compressor_free(compressor);
+   return bytes;
+}
+
+struct CompressorDeleter {
+   void operator()(void *c) const { R__freeOpenZLCompressor(c); }
+};
+using CompressorPtr = std::unique_ptr<void, CompressorDeleter>;
+
+CompressorPtr MakeCompressor(const std::string &bytes)
+{
+   char err[256];
+   CompressorPtr c{R__createOpenZLCompressor(bytes.data(), bytes.size(), err, sizeof(err))};
+   EXPECT_TRUE(c) << err;
+   return c;
+}
+
+std::vector<char> SmoothAdc()
+{
+   std::mt19937 gen(3);
+   std::normal_distribution<double> noise(3000., 20.);
+   std::vector<std::uint16_t> adc(20000);
+   for (auto &a : adc)
+      a = static_cast<std::uint16_t>(noise(gen));
+   return AsBytes(adc);
 }
 
 } // anonymous namespace
@@ -100,4 +145,42 @@ TEST(ZipOpenZL, Incompressible)
       c = static_cast<char>(gen());
    EXPECT_EQ(0, RoundTrip(data, 0));
    EXPECT_EQ(0, RoundTrip(data, 4));
+}
+
+TEST(ZipOpenZL, CustomCompressorIsUsed)
+{
+   // A "store" graph is easy to recognise: its output is larger than its input.
+   auto store = MakeCompressor(SerializedCompressor(ZL_GRAPH_STORE));
+   ASSERT_TRUE(store);
+   const auto data = SmoothAdc();
+   const int builtin = RoundTrip(data, 2);
+   const int stored = RoundTrip(data, 2, store.get(), 1024);
+   EXPECT_GT(builtin, 0);
+   EXPECT_GT(stored, static_cast<int>(data.size()));
+   // Bytes as well as numbers
+   EXPECT_GT(RoundTrip(data, 0, store.get(), 1024), static_cast<int>(data.size()));
+}
+
+TEST(ZipOpenZL, CustomCompressorFallsBack)
+{
+   auto store = MakeCompressor(SerializedCompressor(ZL_GRAPH_STORE));
+   ASSERT_TRUE(store);
+   const auto data = SmoothAdc();
+   // Without room for the stored frame the compressor fails, and the built-in graph takes over.
+   EXPECT_EQ(RoundTrip(data, 2), RoundTrip(data, 2, store.get()));
+
+   // A graph that takes only numbers gets the built-in graph for bytes.
+   auto fieldLz = MakeCompressor(SerializedCompressor(ZL_GRAPH_FIELD_LZ));
+   ASSERT_TRUE(fieldLz);
+   EXPECT_GT(RoundTrip(data, 2, fieldLz.get()), 0);
+   EXPECT_EQ(RoundTrip(data, 0), RoundTrip(data, 0, fieldLz.get()));
+}
+
+TEST(ZipOpenZL, BadCompressor)
+{
+   const std::string garbage = "not a compressor";
+   char err[256] = "";
+   EXPECT_EQ(nullptr, R__createOpenZLCompressor(garbage.data(), garbage.size(), err, sizeof(err)));
+   EXPECT_STRNE("", err);
+   R__freeOpenZLCompressor(nullptr);
 }

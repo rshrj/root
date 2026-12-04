@@ -9,7 +9,7 @@
 #
 # OpenZL comes from an installation found with find_package(openzl CONFIG)
 # (set openzl_DIR or CMAKE_PREFIX_PATH). It goes into its own shared library,
-# libROOTOpenZL, which exports only R__zipOpenZL and R__unzipOpenZL: OpenZL
+# libROOTOpenZL, which exports only the functions of ZipOpenZL.h: OpenZL
 # links its own copies of zstd and lz4, which must not replace ROOT's.
 ############################################################################
 

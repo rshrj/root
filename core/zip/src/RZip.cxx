@@ -158,12 +158,34 @@ unsigned long R__crc32(unsigned long crc, const unsigned char* buf, unsigned int
 void R__zipMultipleAlgorithm(int cxlevel, int *srcsize, const char *src, int *tgtsize, char *tgt, int *irep,
                              ROOT::RCompressionSetting::EAlgorithm::EValues compressionAlgorithm)
 {
-   R__zipMultipleAlgorithmTyped(cxlevel, srcsize, src, tgtsize, tgt, irep, compressionAlgorithm, 0);
+   R__zipMultipleAlgorithmTyped(cxlevel, srcsize, src, tgtsize, tgt, irep, compressionAlgorithm, 0, nullptr);
+}
+
+void *R__createOpenZLCompressor(const void *serialized, std::size_t size, char *errBuf, std::size_t errBufSize)
+{
+#ifdef R__HAS_OPENZL
+   return R__OpenZLCompressorCreate(serialized, size, errBuf, errBufSize);
+#else
+   (void)serialized;
+   (void)size;
+   if (errBuf && errBufSize > 0)
+      snprintf(errBuf, errBufSize, "ROOT was built without OpenZL (-Dopenzl=ON)");
+   return nullptr;
+#endif
+}
+
+void R__freeOpenZLCompressor(void *compressor)
+{
+#ifdef R__HAS_OPENZL
+   R__OpenZLCompressorFree(compressor);
+#else
+   (void)compressor;
+#endif
 }
 
 void R__zipMultipleAlgorithmTyped(int cxlevel, int *srcsize, const char *src, int *tgtsize, char *tgt, int *irep,
                                   ROOT::RCompressionSetting::EAlgorithm::EValues compressionAlgorithm,
-                                  int elementWidth)
+                                  int elementWidth, const void *openzlCompressor)
 {
   *irep = 0;
 
@@ -193,9 +215,10 @@ void R__zipMultipleAlgorithmTyped(int cxlevel, int *srcsize, const char *src, in
      R__zipZSTD(cxlevel, srcsize, src, tgtsize, tgt, irep);
   } else if (compressionAlgorithm == ROOT::RCompressionSetting::EAlgorithm::kOpenZL) {
 #ifdef R__HAS_OPENZL
-     R__zipOpenZL(cxlevel, srcsize, src, tgtsize, tgt, irep, elementWidth);
+     R__zipOpenZL(cxlevel, srcsize, src, tgtsize, tgt, irep, elementWidth, openzlCompressor);
 #else
      (void)elementWidth;
+     (void)openzlCompressor;
      static bool warned = false;
      if (!warned) {
         fprintf(stderr, "R__zip: ROOT was built without OpenZL (-Dopenzl=ON); writing ZSTD instead\n");
